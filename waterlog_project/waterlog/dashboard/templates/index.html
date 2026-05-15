@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Urban Water Logging Prediction — Bengaluru</title>
+
+<!-- Leaflet -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<!-- Socket.IO -->
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e;
+    --low: #2ecc71; --medium: #f39c12; --high: #e67e22; --extreme: #e74c3c;
+    --accent: #58a6ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* ── Header ── */
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+  .logo { display: flex; align-items: center; gap: 10px; }
+  .logo-icon { font-size: 24px; }
+  .logo h1 { font-size: 16px; font-weight: 700; color: var(--accent); }
+  .logo p  { font-size: 11px; color: var(--muted); }
+  .header-right { display: flex; align-items: center; gap: 16px; }
+  .live-badge { background: #1a3a1a; border: 1px solid var(--low); color: var(--low); font-size: 11px; padding: 3px 10px; border-radius: 20px; display: flex; align-items: center; gap: 5px; }
+  .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--low); animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+  .last-update { font-size: 11px; color: var(--muted); }
+  .weather-badge { font-size: 12px; color: var(--muted); background: var(--bg); padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border); }
+
+  /* ── Main Layout ── */
+  .main { display: flex; flex: 1; overflow: hidden; }
+
+  /* ── Sidebar ── */
+  .sidebar { width: 320px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0; }
+  .sidebar-tabs { display: flex; border-bottom: 1px solid var(--border); }
+  .tab { flex: 1; padding: 10px; text-align: center; font-size: 12px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; transition: all .2s; }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-content { display: none; flex: 1; overflow-y: auto; padding: 12px; }
+  .tab-content.active { display: block; }
+
+  /* ── Stats Cards ── */
+  .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+  .stat-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; text-align: center; }
+  .stat-card .val { font-size: 22px; font-weight: 700; }
+  .stat-card .lbl { font-size: 10px; color: var(--muted); margin-top: 2px; }
+  .stat-card.extreme .val { color: var(--extreme); }
+  .stat-card.high    .val { color: var(--high); }
+  .stat-card.medium  .val { color: var(--medium); }
+  .stat-card.low     .val { color: var(--low); }
+
+  /* ── Risk Distribution Chart ── */
+  .chart-wrap { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 14px; }
+  .chart-title { font-size: 11px; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: .05em; }
+
+  /* ── Zone List ── */
+  .zone-list { display: flex; flex-direction: column; gap: 6px; }
+  .zone-item { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; cursor: pointer; transition: border-color .2s; border-left: 3px solid transparent; }
+  .zone-item:hover { border-color: var(--accent); }
+  .zone-item.selected { border-color: var(--accent); background: #0d2044; }
+  .zone-header { display: flex; justify-content: space-between; align-items: center; }
+  .zone-name  { font-size: 13px; font-weight: 600; }
+  .risk-badge { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 20px; color: #fff; }
+  .zone-meta  { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; gap: 10px; }
+
+  /* ── Detail Panel ── */
+  .detail-empty { text-align: center; padding: 40px 20px; color: var(--muted); font-size: 13px; }
+  .detail-zone-name { font-size: 16px; font-weight: 700; margin-bottom: 12px; color: var(--accent); }
+  .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+  .detail-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+  .detail-card .label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .detail-card .value { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .model-row { display: flex; justify-content: space-between; align-items: center; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; margin-bottom: 6px; font-size: 12px; }
+  .prob-bars { margin-bottom: 14px; }
+  .prob-row  { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 11px; }
+  .prob-label { width: 52px; color: var(--muted); }
+  .prob-bar   { flex: 1; background: var(--border); border-radius: 4px; height: 8px; overflow: hidden; }
+  .prob-fill  { height: 100%; border-radius: 4px; transition: width .5s; }
+  .prob-pct   { width: 36px; text-align: right; color: var(--muted); }
+  .ndwi-badge { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; margin-bottom: 12px; }
+
+  /* ── Intensity Controls ── */
+  .intensity-wrap { padding: 12px; border-top: 1px solid var(--border); flex-shrink: 0; }
+  .intensity-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
+  .intensity-btns  { display: flex; gap: 5px; flex-wrap: wrap; }
+  .int-btn { flex: 1; padding: 5px 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 11px; cursor: pointer; text-align: center; transition: all .2s; }
+  .int-btn:hover, .int-btn.active { border-color: var(--accent); color: var(--accent); background: #0d2044; }
+
+  /* ── Map ── */
+  #map { flex: 1; z-index: 0; }
+  .leaflet-popup-content-wrapper { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,.5); }
+  .leaflet-popup-tip { background: var(--surface); }
+  .popup-title { font-size: 14px; font-weight: 700; color: var(--accent); margin-bottom: 8px; }
+  .popup-row   { display: flex; justify-content: space-between; font-size: 12px; padding: 2px 0; }
+  .popup-row .k { color: var(--muted); }
+
+  /* ── Scrollbar ── */
+  ::-webkit-scrollbar { width: 5px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* ── Map Legend ── */
+  .map-legend { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; line-height: 1.8; }
+  .legend-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .legend-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+
+  .section-title { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header>
+  <div class="logo">
+    <span class="logo-icon">🌊</span>
+    <div>
+      <h1>Urban Water Logging Prediction System</h1>
+      <p>Bengaluru · Real-Time Multi-Model ML Framework · Phase 1</p>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="weather-badge" id="weatherBadge">☁️ Loading weather...</div>
+    <div class="live-badge"><span class="pulse"></span> LIVE</div>
+    <div class="last-update" id="lastUpdate">–</div>
+  </div>
+</header>
+
+<!-- Main -->
+<div class="main">
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="sidebar-tabs">
+      <div class="tab active" onclick="switchTab('overview')">📊 Overview</div>
+      <div class="tab" onclick="switchTab('zones')">📍 Zones</div>
+      <div class="tab" onclick="switchTab('detail')">🔍 Detail</div>
+    </div>
+
+    <!-- Overview Tab -->
+    <div class="tab-content active" id="tab-overview">
+      <div class="stats-grid">
+        <div class="stat-card extreme"><div class="val" id="countExtreme">–</div><div class="lbl">Extreme Risk</div></div>
+        <div class="stat-card high">  <div class="val" id="countHigh">–</div>   <div class="lbl">High Risk</div></div>
+        <div class="stat-card medium"><div class="val" id="countMedium">–</div> <div class="lbl">Medium Risk</div></div>
+        <div class="stat-card low">  <div class="val" id="countLow">–</div>     <div class="lbl">Low Risk</div></div>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title">Risk Distribution</div>
+        <canvas id="riskChart" height="160"></canvas>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title">Avg Rainfall by Area</div>
+        <canvas id="rainfallChart" height="160"></canvas>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title">Top 5 Water Levels (cm)</div>
+        <canvas id="waterChart" height="140"></canvas>
+      </div>
+    </div>
+
+    <!-- Zones Tab -->
+    <div class="tab-content" id="tab-zones">
+      <div class="zone-list" id="zoneList"></div>
+    </div>
+
+    <!-- Detail Tab -->
+    <div class="tab-content" id="tab-detail">
+      <div id="detailContent"><div class="detail-empty">Click a zone on the map<br>or select from Zones tab</div></div>
+    </div>
+
+    <!-- Intensity Controls -->
+    <div class="intensity-wrap">
+      <div class="intensity-label">☔ Simulate Rainfall Intensity</div>
+      <div class="intensity-btns">
+        <div class="int-btn" onclick="setIntensity('clear')">☀️ Clear</div>
+        <div class="int-btn" onclick="setIntensity('light')">🌦 Light</div>
+        <div class="int-btn active" onclick="setIntensity('moderate')">🌧 Moderate</div>
+        <div class="int-btn" onclick="setIntensity('heavy')">⛈ Heavy</div>
+        <div class="int-btn" onclick="setIntensity('extreme')">🌊 Extreme</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Map -->
+  <div id="map"></div>
+</div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────────
+let zonesData = [];
+let markers   = {};
+let riskChart, rainfallChart, waterChart;
+let selectedZone = null;
+const socket = io();
+
+const RISK_COLORS = { Low:"#2ecc71", Medium:"#f39c12", High:"#e67e22", Extreme:"#e74c3c" };
+const RISK_BG     = { Low:"#1a3a1a", Medium:"#3a2a0a", High:"#3a1a0a", Extreme:"#3a0a0a" };
+
+// ── Map Init ───────────────────────────────────────────────────────────────────
+const map = L.map("map", { center:[12.9716, 77.5946], zoom:12, zoomControl:true });
+
+// Satellite base layer (Esri World Imagery)
+const satellite = L.tileLayer(
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  { attribution:"© Esri, Maxar, GeoEye, Earthstar Geographics", maxZoom:19 }
+);
+// OSM overlay for labels
+const labels = L.tileLayer(
+  "https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png",
+  { attribution:"© OpenStreetMap, © CARTO", pane:"overlayPane" }
+);
+// Dark basemap
+const dark = L.tileLayer(
+  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+  { attribution:"© OpenStreetMap, © CARTO" }
+);
+
+const baseLayers = { "🛰 Satellite": satellite, "🗺 Dark Map": dark };
+satellite.addTo(map);
+labels.addTo(map);
+L.control.layers(baseLayers, {}, { position:"topright" }).addTo(map);
+
+// Legend
+const legend = L.control({ position:"bottomright" });
+legend.onAdd = () => {
+  const d = L.DomUtil.create("div", "map-legend");
+  d.innerHTML = `<b style="font-size:12px;color:#8b949e">RISK LEVEL</b><br>` +
+    Object.entries(RISK_COLORS).map(([l,c])=>
+      `<div class="legend-row"><div class="legend-dot" style="background:${c}"></div>${l}</div>`
+    ).join("");
+  return d;
+};
+legend.addTo(map);
+
+// ── Create / Update Markers ────────────────────────────────────────────────────
+function getMarkerIcon(zone) {
+  const c = RISK_COLORS[zone.risk_label] || "#aaa";
+  const r = zone.risk_level;
+  const size = 14 + r * 5;
+  const glow = r >= 2 ? `box-shadow:0 0 12px ${c};` : "";
+  return L.divIcon({
+    className: "",
+    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${c};border:2px solid #fff;${glow}opacity:.92;"></div>`,
+    iconSize: [size, size],
+    iconAnchor: [size/2, size/2],
+  });
+}
+
+function buildPopup(z) {
+  const c = RISK_COLORS[z.risk_label];
+  return `
+    <div class="popup-title">📍 ${z.name}</div>
+    <div style="margin-bottom:8px"><span class="risk-badge" style="background:${c};color:#fff;padding:2px 10px;border-radius:20px;font-size:11px">${z.risk_label} Risk (${z.confidence}% confidence)</span></div>
+    <div class="popup-row"><span class="k">🌧 Rainfall</span><span>${z.rainfall_mm} mm/h</span></div>
+    <div class="popup-row"><span class="k">💧 Water Level</span><span>${z.water_level_cm} cm</span></div>
+    <div class="popup-row"><span class="k">💧 NDWI</span><span>${z.ndwi}</span></div>
+    <div class="popup-row"><span class="k">🌡 Temp</span><span>${z.temperature_c}°C</span></div>
+    <div class="popup-row"><span class="k">💦 Humidity</span><span>${z.humidity_pct}%</span></div>
+    <div class="popup-row"><span class="k">📡 RF / XGB / LSTM</span><span>${["Low","Medium","High","Extreme"][z.rf_risk]} / ${["Low","Medium","High","Extreme"][z.xgb_risk]} / ${["Low","Medium","High","Extreme"][z.lstm_risk]}</span></div>
+    <div style="margin-top:8px;font-size:10px;color:#8b949e">Data: ${z.weather_source} · ${new Date().toLocaleTimeString()}</div>
+    <div style="margin-top:6px"><button onclick="showDetail(${z.id})" style="width:100%;padding:5px;background:#1a3a5c;border:1px solid #58a6ff;color:#58a6ff;border-radius:6px;cursor:pointer;font-size:11px">View Full Detail →</button></div>
+  `;
+}
+
+function updateMarkers(zones) {
+  zones.forEach(z => {
+    if (markers[z.id]) {
+      markers[z.id].setIcon(getMarkerIcon(z));
+      markers[z.id].setPopupContent(buildPopup(z));
+      markers[z.id]._zoneData = z;
+    } else {
+      const m = L.marker([z.lat, z.lon], { icon: getMarkerIcon(z) })
+        .bindPopup(buildPopup(z), { maxWidth:280 })
+        .addTo(map);
+      m._zoneData = z;
+      m.on("click", () => { selectedZone = z; highlightZoneItem(z.id); });
+      markers[z.id] = m;
+    }
+  });
+}
+
+// ── Zone List ──────────────────────────────────────────────────────────────────
+function buildZoneList(zones) {
+  const sorted = [...zones].sort((a,b)=>b.risk_level - a.risk_level);
+  document.getElementById("zoneList").innerHTML = sorted.map(z => {
+    const c = RISK_COLORS[z.risk_label];
+    return `<div class="zone-item" id="zi-${z.id}" onclick="selectZone(${z.id})">
+      <div class="zone-header">
+        <span class="zone-name">${z.name}</span>
+        <span class="risk-badge" style="background:${c}">${z.risk_label}</span>
+      </div>
+      <div class="zone-meta">
+        <span>🌧 ${z.rainfall_mm}mm</span>
+        <span>💧 ${z.water_level_cm}cm</span>
+        <span>🎯 ${z.confidence}%</span>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function highlightZoneItem(id) {
+  document.querySelectorAll(".zone-item").forEach(el=>el.classList.remove("selected"));
+  const el = document.getElementById("zi-"+id);
+  if (el) el.classList.add("selected");
+}
+
+function selectZone(id) {
+  const z = zonesData.find(x=>x.id===id);
+  if (!z) return;
+  selectedZone = z;
+  map.setView([z.lat, z.lon], 14, { animate:true });
+  markers[id]?.openPopup();
+  highlightZoneItem(id);
+  showDetail(id);
+  switchTab("detail");
+}
+
+// ── Detail Panel ───────────────────────────────────────────────────────────────
+function showDetail(id) {
+  const z = zonesData.find(x=>x.id===id);
+  if (!z) return;
+  switchTab("detail");
+  const c = RISK_COLORS[z.risk_label];
+  const ndwiColor = z.ndwi > 0.1 ? "#e74c3c" : z.ndwi > -0.1 ? "#f39c12" : "#2ecc71";
+
+  document.getElementById("detailContent").innerHTML = `
+    <div class="detail-zone-name">📍 ${z.name} <span style="font-size:12px;color:#8b949e">(${z.area})</span></div>
+    <span class="ndwi-badge" style="background:${ndwiColor}22;border:1px solid ${ndwiColor};color:${ndwiColor}">NDWI: ${z.ndwi} ${z.ndwi>0?"🌊 Water Detected":"✅ Normal"}</span>
+    <div class="detail-grid">
+      <div class="detail-card"><div class="label">Risk Level</div><div class="value" style="color:${c}">${z.risk_label}</div></div>
+      <div class="detail-card"><div class="label">Confidence</div><div class="value">${z.confidence}%</div></div>
+      <div class="detail-card"><div class="label">Rainfall</div><div class="value">${z.rainfall_mm}<small style="font-size:12px"> mm/h</small></div></div>
+      <div class="detail-card"><div class="label">Water Level</div><div class="value">${z.water_level_cm}<small style="font-size:12px"> cm</small></div></div>
+      <div class="detail-card"><div class="label">Humidity</div><div class="value">${z.humidity_pct}<small style="font-size:12px">%</small></div></div>
+      <div class="detail-card"><div class="label">Temperature</div><div class="value">${z.temperature_c}<small style="font-size:12px">°C</small></div></div>
+    </div>
+
+    <div class="section-title">Model Predictions</div>
+    ${[["🌲 Random Forest", z.rf_risk],["⚡ XGBoost", z.xgb_risk],["🧠 LSTM", z.lstm_risk]].map(([name,r])=>{
+      const labels=["Low","Medium","High","Extreme"];
+      const col=RISK_COLORS[labels[r]];
+      return `<div class="model-row"><span>${name}</span><span class="risk-badge" style="background:${col}">${labels[r]}</span></div>`;
+    }).join("")}
+    <div class="model-row" style="border-color:#58a6ff"><span style="color:#58a6ff">🔗 Ensemble (Final)</span><span class="risk-badge" style="background:${c}">${z.risk_label}</span></div>
+
+    <br><div class="section-title">Risk Probabilities</div>
+    <div class="prob-bars">
+      ${Object.entries(z.probabilities).map(([l,p])=>{
+        const col=RISK_COLORS[l];
+        return `<div class="prob-row">
+          <span class="prob-label">${l}</span>
+          <div class="prob-bar"><div class="prob-fill" style="width:${p}%;background:${col}"></div></div>
+          <span class="prob-pct">${p}%</span>
+        </div>`;
+      }).join("")}
+    </div>
+
+    <div class="section-title">Zone Info</div>
+    <div class="detail-grid">
+      <div class="detail-card"><div class="label">Elevation</div><div class="value">${z.elevation}<small style="font-size:12px"> m</small></div></div>
+      <div class="detail-card"><div class="label">Drain Cap.</div><div class="value">${z.drainage_cap}<small style="font-size:12px"> %</small></div></div>
+    </div>
+    <div style="font-size:10px;color:#8b949e;margin-top:6px">Data source: ${z.weather_source}</div>
+  `;
+}
+
+// ── Charts ─────────────────────────────────────────────────────────────────────
+function initCharts() {
+  const opts = { responsive:true, plugins:{legend:{display:false}}, scales:{x:{ticks:{color:"#8b949e",font:{size:10}}},y:{ticks:{color:"#8b949e",font:{size:10}},grid:{color:"#30363d"}}} };
+
+  riskChart = new Chart(document.getElementById("riskChart"), {
+    type:"doughnut",
+    data:{ labels:["Low","Medium","High","Extreme"], datasets:[{data:[0,0,0,0], backgroundColor:["#2ecc71","#f39c12","#e67e22","#e74c3c"], borderWidth:0}] },
+    options:{ responsive:true, plugins:{ legend:{ position:"right", labels:{ color:"#8b949e", font:{size:11}, boxWidth:12 } } } }
+  });
+
+  rainfallChart = new Chart(document.getElementById("rainfallChart"), {
+    type:"bar",
+    data:{ labels:[], datasets:[{data:[], backgroundColor:"#1a4a7a", borderColor:"#58a6ff", borderWidth:1, borderRadius:4}] },
+    options:{ ...opts, plugins:{legend:{display:false}} }
+  });
+
+  waterChart = new Chart(document.getElementById("waterChart"), {
+    type:"bar",
+    data:{ labels:[], datasets:[{data:[], backgroundColor:"#1a3a5c", borderColor:"#58a6ff", borderWidth:1, borderRadius:4}] },
+    options:{ ...opts, plugins:{legend:{display:false}} }
+  });
+}
+
+function updateCharts(zones, riskCounts) {
+  // Risk doughnut
+  riskChart.data.datasets[0].data = riskCounts;
+  riskChart.update();
+
+  // Rainfall by area
+  const areas = {};
+  zones.forEach(z => { areas[z.area] = (areas[z.area]||[]).concat(z.rainfall_mm); });
+  const areaNames = Object.keys(areas);
+  const areaRain  = areaNames.map(a => +(areas[a].reduce((s,v)=>s+v,0)/areas[a].length).toFixed(2));
+  rainfallChart.data.labels = areaNames;
+  rainfallChart.data.datasets[0].data = areaRain;
+  rainfallChart.update();
+
+  // Top 5 water levels
+  const top5 = [...zones].sort((a,b)=>b.water_level_cm-a.water_level_cm).slice(0,5);
+  waterChart.data.labels = top5.map(z=>z.name.split(" ")[0]);
+  waterChart.data.datasets[0].data = top5.map(z=>z.water_level_cm);
+  waterChart.data.datasets[0].backgroundColor = top5.map(z=>RISK_COLORS[z.risk_label]+"55");
+  waterChart.data.datasets[0].borderColor = top5.map(z=>RISK_COLORS[z.risk_label]);
+  waterChart.update();
+}
+
+// ── Stats Cards ────────────────────────────────────────────────────────────────
+function updateStats(counts) {
+  document.getElementById("countLow").textContent     = counts[0];
+  document.getElementById("countMedium").textContent  = counts[1];
+  document.getElementById("countHigh").textContent    = counts[2];
+  document.getElementById("countExtreme").textContent = counts[3];
+}
+
+// ── Socket Events ──────────────────────────────────────────────────────────────
+socket.on("zone_update", data => {
+  zonesData = data.zones;
+  const counts = data.risk_counts || [0,0,0,0];
+  updateMarkers(zonesData);
+  buildZoneList(zonesData);
+  updateCharts(zonesData, counts);
+  updateStats(counts);
+  document.getElementById("lastUpdate").textContent = "Updated: " + (data.last_update || "–");
+  const w = data.weather || {};
+  document.getElementById("weatherBadge").textContent =
+    `☁️ ${w.rainfall_mm || 0}mm/h · ${w.temperature_c || "–"}°C · ${w.humidity_pct || "–"}% · ${w.source||""}`;
+
+  // Refresh detail panel if a zone is selected
+  if (selectedZone) {
+    const fresh = zonesData.find(z=>z.id===selectedZone.id);
+    if (fresh) { selectedZone=fresh; showDetail(fresh.id); }
+  }
+});
+
+// ── Tabs ───────────────────────────────────────────────────────────────────────
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach((t,i)=>t.classList.toggle("active", ["overview","zones","detail"][i]===name));
+  document.querySelectorAll(".tab-content").forEach(c=>c.classList.remove("active"));
+  document.getElementById("tab-"+name)?.classList.add("active");
+}
+
+// ── Intensity ──────────────────────────────────────────────────────────────────
+function setIntensity(v) {
+  document.querySelectorAll(".int-btn").forEach(b=>b.classList.remove("active"));
+  event.target.classList.add("active");
+  socket.emit("set_intensity", { intensity: v });
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────────
+initCharts();
+</script>
+</body>
+</html>
